@@ -45,6 +45,9 @@
     .back { display: flex; align-items: center; gap: 12px; margin: 0 0 18px; }
     .back button { border: 0; background: var(--card); color: var(--text); padding: 8px 14px; border-radius: 8px; cursor: pointer; }
     .back h3 { margin: 0; font-size: 17px; }
+    .search { display: none; width: 100%; max-width: 420px; margin: 0 0 18px; padding: 9px 14px; font-size: 15px;
+      border: 1px solid var(--muted); border-radius: 999px; background: var(--card); color: var(--text); }
+    .search.show { display: block; }
     .video.watched .title::before { content: "✓ "; color: var(--muted); }
   </style>
 </head>
@@ -66,6 +69,7 @@
       <button id="tab-videos" class="active">Videos</button>
       <button id="tab-playlists">Playlists</button>
     </div>
+    <input type="search" class="search" id="search" placeholder="Search this channel's videos" autocomplete="off">
     <div class="back" id="back" hidden>
       <button id="back-button">← All playlists</button>
       <h3 id="back-title"></h3>
@@ -80,6 +84,24 @@
     let currentChannel = "All";
     let currentTab = "videos";
     let openPlaylist = null;   // the playlist whose videos are being shown
+    let archive = null;        // all videos per channel, loaded when a channel is opened
+    const search = document.getElementById("search");
+
+    function loadArchive() {
+      if (archive) return;
+      archive = {};
+      fetch("archive.json").then(r => r.json()).then(data => { archive = data; showVideos(); }).catch(() => {});
+    }
+
+    // The newest videos (with exact dates) first, then the channel's older videos
+    function channelVideos(name) {
+      const list = videos.filter(v => v.channel === name);
+      const seen = new Set(list.map(v => v.id));
+      for (const v of archive[name] || []) {
+        if (!seen.has(v.id)) list.push({ ...v, channel: name });
+      }
+      return list;
+    }
 
     const grid = document.getElementById("grid");
     const filters = document.getElementById("filters");
@@ -102,7 +124,7 @@
         const button = document.createElement("button");
         button.textContent = name;
         button.className = name === currentChannel ? "active" : "";
-        button.onclick = () => { currentChannel = name; currentTab = "videos"; openPlaylist = null; showFilters(); showVideos(); };
+        button.onclick = () => { currentChannel = name; currentTab = "videos"; openPlaylist = null; search.value = ""; if (name !== "All") loadArchive(); showFilters(); showVideos(); };
         filters.appendChild(button);
       }
     }
@@ -130,6 +152,7 @@
       document.getElementById("tabs").classList.toggle("show", currentChannel !== "All");
       document.getElementById("tab-videos").classList.toggle("active", currentTab === "videos");
       document.getElementById("tab-playlists").classList.toggle("active", currentTab === "playlists");
+      search.classList.toggle("show", currentChannel !== "All" && currentTab === "videos" && !openPlaylist);
       grid.innerHTML = "";
       document.getElementById("back").hidden = !openPlaylist;
 
@@ -164,12 +187,17 @@
         return;
       }
 
-      for (const video of videos) {
-        if (currentChannel !== "All" && video.channel !== currentChannel) continue;
+      let list = currentChannel === "All" ? videos : channelVideos(currentChannel);
+      const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length) {
+        list = list.filter(v => words.every(w => v.title.toLowerCase().includes(w)));
+        if (!list.length) grid.innerHTML = '<p class="empty">No videos found.</p>';
+      }
+      for (const video of list) {
         const card = makeCard(
           "https://i.ytimg.com/vi/" + video.id + "/mqdefault.jpg",
           video.title,
-          video.channel + " · " + timeAgo(video.published),
+          video.channel + " · " + (video.published ? timeAgo(video.published) : video.ago || ""),
           watched.has(video.id) ? "watched" : "");
         card.onclick = () => play(video);
       }
@@ -184,6 +212,7 @@
 
     document.getElementById("tab-videos").onclick = () => { currentTab = "videos"; openPlaylist = null; showVideos(); };
     document.getElementById("tab-playlists").onclick = () => { currentTab = "playlists"; openPlaylist = null; showVideos(); };
+    search.oninput = showVideos;
     document.getElementById("back-button").onclick = () => { openPlaylist = null; showVideos(); };
 
     function play(video, playlist, index) {

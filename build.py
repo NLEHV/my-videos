@@ -156,9 +156,11 @@ def fetch_playlist_videos(playlist_id):
     videos = []
     for item in find_all(data, "lockupViewModel", []):
         if "VIDEO" in item.get("contentType", ""):
+            ago = re.search(r'"content": "(\d+\s*[a-z]+ ago)"', json.dumps(item.get("metadata", {})))
             videos.append({
                 "id": item["contentId"],
                 "title": item["metadata"]["lockupMetadataViewModel"]["title"]["content"],
+                "ago": ago.group(1) if ago else "",
             })
     for item in find_all(data, "playlistVideoRenderer", []):
         if item.get("videoId"):
@@ -192,10 +194,28 @@ def add_playlist_videos(all_playlists):
     print(f"Loaded videos for {len(playlists)} playlists.")
 
 
+def fetch_archives(channel_ids):
+    """Reads each channel's uploads page (its latest ~100 normal videos) for searching."""
+    archive = {}
+
+    def fill(item):
+        name, channel_id = item
+        try:
+            archive[name] = fetch_playlist_videos(f"UULF{channel_id[2:]}")
+        except Exception as error:
+            print(f"     all videos of {name} failed ({error})")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(fill, channel_ids.items()))
+    print(f"Loaded all videos for {len(archive)} channels.")
+    return archive
+
+
 def main():
     cache = json.loads(CACHE_FILE.read_text()) if CACHE_FILE.exists() else {}
     all_videos = []
     all_playlists = {}   # channel name -> list of playlists
+    channel_ids = {}     # channel name -> channel ID
     problems = []
 
     for entry in read_channel_list():
@@ -211,6 +231,7 @@ def main():
         # Playlists are a bonus: if they fail, the videos still show.
         playlist_note = ""
         if videos:
+            channel_ids[videos[0]["channel"]] = channel_id
             try:
                 all_playlists[videos[0]["channel"]] = fetch_playlists(channel_id)
                 playlist_note = f", {len(all_playlists[videos[0]['channel']])} playlists"
@@ -219,6 +240,7 @@ def main():
         print(f"OK   {entry}: {len(videos)} videos{playlist_note}")
 
     add_playlist_videos(all_playlists)
+    archive = fetch_archives(channel_ids)
     CACHE_FILE.write_text(json.dumps(cache, indent=2) + "\n")
 
     all_videos.sort(key=lambda v: v["published"], reverse=True)
@@ -228,6 +250,7 @@ def main():
             .replace("__PLAYLISTS__", json.dumps(all_playlists).replace("</", "<\\/")))
     OUTPUT_DIR.mkdir(exist_ok=True)
     (OUTPUT_DIR / "index.html").write_text(page)
+    (OUTPUT_DIR / "archive.json").write_text(json.dumps(archive))
     print(f"\nBuilt page with {len(all_videos)} videos.")
 
     if problems and not all_videos:
